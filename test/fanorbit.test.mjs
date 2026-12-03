@@ -119,6 +119,14 @@ test('coverage counts same image on different ids and builds the must set', () =
   assert.deepEqual(wall.unscored.map((row) => row.username), ['c']);
   const quiet = Coverage.orderForWall([{ username: 'c', index: 1 }], {});
   assert.equal(quiet.label, '无互动排序');
+
+  const shown = Coverage.visibleFollowerCount(1234);
+  assert.equal(shown.ok, true);
+  assert.equal(shown.text, '1234');
+  assert.equal(Coverage.visibleFollowerCount('1234').text, '1234');
+  assert.equal(Coverage.visibleFollowerCount(10000.4).ok, false);
+  assert.equal(Coverage.visibleFollowerCount('1万+').ok, false);
+  assert.equal(Coverage.visibleFollowerCount('10000+').ok, false);
 });
 
 test('mosaic keeps every account once or twice and refuses an impossible grid', () => {
@@ -167,6 +175,32 @@ test('mosaic keeps every account once or twice and refuses an impossible grid', 
   assert.equal(tight.ok, false);
   assert.equal(tight.stats.avatarCells, 0);
   assert.equal(tight.stats.unusedAccounts, 6);
+});
+
+test('mosaic scatters identical images instead of clustering them on color', () => {
+  const accounts = [];
+  for (let i = 0; i < 4; i++) accounts.push({ id: 'd' + i, imageKey: 'default', color: [128, 128, 128] });
+  for (let i = 0; i < 4; i++) accounts.push({ id: 'u' + i, imageKey: 'face-' + i, color: [220, 30, 30] });
+  const plan = Mosaic.plan({
+    accounts,
+    cap: 1,
+    cols: 4,
+    rows: 2,
+    colorAt: () => [128, 128, 128]
+  });
+  assert.equal(plan.ok, true);
+  const defaults = plan.cells.filter((cell) => cell.id && cell.id.startsWith('d'));
+  assert.equal(defaults.length, 4);
+  const centerOnly = defaults.every((cell) => cell.c === 1 || cell.c === 2);
+  assert.equal(centerOnly, false);
+  assert.ok(plan.stats.sameImageAdjacency < 4, 'same-image contacts ' + plan.stats.sameImageAdjacency);
+  assert.equal(plan.stats.unusedAccounts, 0);
+  assert.equal(plan.stats.maxPerAccount, 1);
+  const counts = new Map();
+  plan.cells.forEach((cell) => {
+    if (cell.id) counts.set(cell.id, (counts.get(cell.id) || 0) + 1);
+  });
+  accounts.forEach((row) => assert.equal(counts.get(row.id), 1));
 });
 
 test('slices follow the picture instead of the old odd 19-strip cap', () => {
@@ -222,6 +256,49 @@ test('slices follow the picture instead of the old odd 19-strip cap', () => {
   const bounds = [0, ...corridor.cuts, 2400];
   const strips = bounds.slice(0, -1).map((x, i) => ({ index: i, x, y: 0, w: bounds[i + 1] - x, h: 10 }));
   assert.equal(Slice.audit(2400, strips, [], center).ok, true);
+
+  assert.equal(Slice.chooseDividingCount(72, 10, 15).count, 12);
+  assert.equal(Slice.chooseDividingCount(12, 2, 6).count, 4);
+  assert.equal(Slice.chooseDividingCount(72, 10, 11).count, null);
+
+  const even = Slice.planEvenGrid({
+    cells: 72,
+    cellSize: 10,
+    cross: 80,
+    minCount: 10,
+    maxCount: 15
+  });
+  assert.equal(even.ok, true);
+  assert.equal(even.kind, 'bot-postprocess');
+  assert.equal(even.parts, 12);
+  assert.equal(even.names[0], '01.jpg');
+  assert.equal(even.names[11], '12.jpg');
+  assert.deepEqual(even.cellCuts.slice(0, 2), [6, 12]);
+  even.cuts.forEach((cut) => assert.equal(cut % 10, 0));
+  const obstacles = Array.from({ length: 72 }, (_, i) => ({ x: i * 10, w: 10 }));
+  assert.equal(Slice.audit(720, even.strips, obstacles, null).ok, true, 'even grid cut an avatar');
+  assert.match(even.note, /不是 planCuts/);
+
+  const blocked = Slice.planEvenGrid({ cells: 72, cellSize: 10, cross: 10, minCount: 10, maxCount: 11 });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.parts, 1);
+  assert.equal(blocked.cuts.length, 0);
+  assert.match(blocked.note, /不是 planCuts/);
+
+  const horizontal = Slice.planEvenGrid({
+    cells: 72,
+    cellSize: 10,
+    cross: 40,
+    minCount: 10,
+    maxCount: 15,
+    axis: 'y'
+  });
+  assert.equal(horizontal.ok, true);
+  assert.equal(horizontal.axis, 'y');
+  assert.equal(horizontal.strips[0].w, 40);
+  assert.equal(horizontal.strips[0].h, 60);
+  assert.equal(horizontal.strips[1].y, 60);
+  assert.equal(horizontal.strips.reduce((sum, strip) => sum + strip.h, 0), 720);
 });
 
 test('zip round trip and mosaic planning stays responsive', () => {

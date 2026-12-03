@@ -606,6 +606,10 @@
       });
       const adaptiveAudit = FanOrbitSlice.audit(canvas.width, adaptive.strips, placed || [], centerRect);
       if (adaptiveAudit.ok && adaptive.parts > 1) {
+        if (info.output === 'mosaic' || info.output === 'grid') {
+          adaptive.kind = 'bot-postprocess';
+          adaptive.note = (adaptive.note ? adaptive.note + '。' : '') + '网格后切，不是 planCuts';
+        }
         plan = adaptive;
         audit = adaptiveAudit;
       }
@@ -717,7 +721,8 @@
         `重复格 ${stats.repeatCells}（${(stats.repeatRatio * 100).toFixed(1)}%）`,
         `每人最多 ${stats.maxPerAccount} 次`,
         `未使用 ${stats.unusedAccounts}`,
-        `相邻重复 ${stats.duplicateAdjacency}`,
+        `同账号相邻 ${stats.duplicateAdjacency}`,
+        `同图相邻 ${stats.sameImageAdjacency}`,
         targetBitmap ? '使用了轻度调色，头像仍可辨认' : '没有目标图，未做颜色优化',
         `缺失 ${built.missing.length}`,
         fansData.coverage && fansData.coverage.note,
@@ -782,6 +787,8 @@
       if (colorAt) {
         const tint = colorAt(cell.c, cell.r);
         if (tint) {
+          // Light contour only. A heavier blend would hide the avatar to
+          // fake a cleaner distant match, which the mosaic rules forbid.
           ctx.fillStyle = `rgba(${tint[0]},${tint[1]},${tint[2]},0.12)`;
           ctx.fillRect(x, y, size, size);
         }
