@@ -844,12 +844,14 @@
   }
 
   function bitmapContentKey(bitmap) {
+    const size = FanOrbitAvatarUrl.contentSampleSize(bitmap.width, bitmap.height);
+    if (!size) return '';
     const box = document.createElement('canvas');
-    box.width = 16;
-    box.height = 16;
+    box.width = size.width;
+    box.height = size.height;
     const g = box.getContext('2d', { willReadFrequently: true });
-    g.drawImage(bitmap, 0, 0, 16, 16);
-    return FanOrbitAvatarUrl.contentKey(g.getImageData(0, 0, 16, 16).data);
+    g.drawImage(bitmap, 0, 0, size.width, size.height);
+    return FanOrbitAvatarUrl.contentKey(g.getImageData(0, 0, size.width, size.height).data);
   }
 
   function averageColor(bitmap) {

@@ -53,6 +53,39 @@ test('avatar host is exact and HD falls back to the original URL', () => {
   assert.equal(Url.contentKey(samePixels), Url.contentKey(sameAgain));
   assert.notEqual(Url.contentKey(samePixels), Url.contentKey(sameAverage));
   assert.equal(Url.contentKey(new Uint8Array()), '');
+  assert.deepEqual(Url.contentSampleSize(400, 400), { width: 400, height: 400 });
+  assert.deepEqual(Url.contentSampleSize(48, 48), { width: 48, height: 48 });
+  assert.equal(Url.contentSampleSize(0, 400), null);
+
+  const wide = new Uint8Array(32 * 32 * 4);
+  const otherWide = new Uint8Array(32 * 32 * 4);
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const i = (y * 32 + x) * 4;
+      const coarse = ((x >> 1) + (y >> 1)) % 2 === 0 ? 20 : 220;
+      wide[i] = coarse;
+      wide[i + 1] = coarse;
+      wide[i + 2] = coarse;
+      wide[i + 3] = 255;
+      otherWide[i] = coarse;
+      otherWide[i + 1] = coarse;
+      otherWide[i + 2] = coarse;
+      otherWide[i + 3] = 255;
+    }
+  }
+  otherWide[4] = wide[4] === 20 ? 21 : 19;
+  const thumb = new Uint8Array(16 * 16 * 4);
+  const otherThumb = new Uint8Array(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const src = ((y * 2) * 32 + (x * 2)) * 4;
+      const dst = (y * 16 + x) * 4;
+      thumb.set(wide.subarray(src, src + 4), dst);
+      otherThumb.set(otherWide.subarray(src, src + 4), dst);
+    }
+  }
+  assert.equal(Url.contentKey(thumb), Url.contentKey(otherThumb));
+  assert.notEqual(Url.contentKey(wide), Url.contentKey(otherWide));
 });
 
 test('import rejects credentials, dedupes ids, and keeps failed rows visible', () => {
@@ -271,6 +304,43 @@ test('identical pixels at different paths scatter together', () => {
   const apart = Math.abs(pos.A.c - pos.B.c) + Math.abs(pos.A.r - pos.B.r);
   assert.notEqual(apart, 1);
   assert.equal(plan.stats.sameImageAdjacency, 0);
+});
+
+test('a repeat seat prefers distance from its first copy over color', () => {
+  const accounts = [];
+  for (let i = 0; i < 99; i++) {
+    const red = i === 98;
+    accounts.push({
+      id: String(i).padStart(3, '0'),
+      imageKey: 'k' + i,
+      color: red ? [255, 0, 0] : [0, 0, 0]
+    });
+  }
+  const plan = Mosaic.plan({
+    accounts,
+    cap: 2,
+    cols: 10,
+    rows: 10,
+    colorAt: (c, r) => (c === 9 && r === 9 ? [255, 0, 0] : [0, 0, 0])
+  });
+  assert.equal(plan.ok, true);
+  const repeat = plan.cells.find((cell) => cell.copy > 1);
+  assert.ok(repeat);
+  assert.equal(repeat.c, 9);
+  assert.equal(repeat.r, 9);
+  const firstOf = new Map();
+  plan.cells.forEach((cell) => {
+    if (cell.copy === 1) firstOf.set(cell.id, cell);
+  });
+  const chosen = firstOf.get(repeat.id);
+  const chosenDist = Math.hypot(chosen.c - repeat.c, chosen.r - repeat.r);
+  let maxDist = 0;
+  firstOf.forEach((cell) => {
+    const dist = Math.hypot(cell.c - repeat.c, cell.r - repeat.r);
+    if (dist > maxDist) maxDist = dist;
+  });
+  assert.ok(Math.abs(chosenDist - maxDist) < 1e-9, 'chose ' + chosenDist + ' max ' + maxDist);
+  assert.notEqual(repeat.id, '098');
 });
 
 test('generator sizing path stays responsive with shared default avatars', () => {
