@@ -824,9 +824,12 @@
   }
 
   async function accountColors(accounts, results) {
-    const out = [];
-    for (const account of accounts) {
-      const got = results.find((row) => row && row.username === account.username && row.blob);
+    const byName = new Map();
+    (results || []).forEach((row) => {
+      if (row && row.username && row.blob && !byName.has(row.username)) byName.set(row.username, row);
+    });
+    return FanOrbitAvatarUrl.mapInTimeSlices(accounts, (account) => {
+      const got = byName.get(account.username);
       let color = null;
       let imageKey = account.imageKey;
       if (got && got.image) {
@@ -838,20 +841,33 @@
           imageKey = account.imageKey;
         }
       }
-      out.push({ ...account, color, imageKey });
-    }
-    return out;
+      return { ...account, color, imageKey };
+    }, {
+      budgetMs: 16,
+      onSlice: (done, total) => {
+        setStatus(`正在识别头像 ${done} / ${total}`);
+        setProgress(done / total);
+      }
+    });
   }
+
+  let contentCanvas = null;
+  let contentCtx = null;
 
   function bitmapContentKey(bitmap) {
     const size = FanOrbitAvatarUrl.contentSampleSize(bitmap.width, bitmap.height);
     if (!size) return '';
-    const box = document.createElement('canvas');
-    box.width = size.width;
-    box.height = size.height;
-    const g = box.getContext('2d', { willReadFrequently: true });
-    g.drawImage(bitmap, 0, 0, size.width, size.height);
-    return FanOrbitAvatarUrl.contentKey(g.getImageData(0, 0, size.width, size.height).data);
+    if (!contentCanvas) {
+      contentCanvas = document.createElement('canvas');
+      contentCtx = contentCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (contentCanvas.width !== size.width || contentCanvas.height !== size.height) {
+      contentCanvas.width = size.width;
+      contentCanvas.height = size.height;
+    }
+    contentCtx.drawImage(bitmap, 0, 0, size.width, size.height);
+    const pixels = contentCtx.getImageData(0, 0, size.width, size.height).data;
+    return FanOrbitAvatarUrl.contentKey(pixels);
   }
 
   function averageColor(bitmap) {

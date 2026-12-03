@@ -88,6 +88,38 @@ test('avatar host is exact and HD falls back to the original URL', () => {
   assert.notEqual(Url.contentKey(wide), Url.contentKey(otherWide));
 });
 
+test('full-pixel fingerprints yield between time slices', async () => {
+  const pauses = [];
+  const slices = [];
+  let clock = 0;
+  const base = new Uint8Array(64 * 64 * 4);
+  base.fill(40);
+  const keys = await Url.mapInTimeSlices([0, 1, 2, 3, 4], (n) => {
+    const pixels = new Uint8Array(base);
+    pixels[0] = n;
+    clock += 20;
+    return Url.contentKey(pixels);
+  }, {
+    budgetMs: 16,
+    now: () => clock,
+    pause: () => {
+      pauses.push(clock);
+      return Promise.resolve();
+    },
+    onSlice: (done, total) => slices.push([done, total])
+  });
+  assert.equal(keys.length, 5);
+  assert.equal(new Set(keys).size, 5);
+  assert.ok(pauses.length >= 2);
+  assert.deepEqual(slices[0], [1, 5]);
+  const quick = await Url.mapInTimeSlices([1, 2, 3], (n) => n, {
+    budgetMs: 1000,
+    now: () => 0,
+    pause: () => { throw new Error('should not yield'); }
+  });
+  assert.deepEqual(quick, [1, 2, 3]);
+});
+
 test('import rejects credentials, dedupes ids, and keeps failed rows visible', () => {
   const bad = Import.parse({ format: 'fanorbit-public-v1', bearer: 'nope', followers: [], coverage: { followersComplete: true } });
   assert.equal(bad.ok, false);
