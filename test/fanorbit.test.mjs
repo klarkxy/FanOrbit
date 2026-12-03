@@ -506,6 +506,8 @@ test('slices follow the picture instead of the old odd 19-strip cap', () => {
 
   assert.equal(Slice.chooseDividingCount(72, 10, 15).count, 12);
   assert.equal(Slice.chooseDividingCount(12, 2, 6).count, 4);
+  assert.equal(Slice.chooseDividingCount(12, 2, 20).count, 12);
+  assert.equal(Slice.planEvenGrid({ cells: 12, cellSize: 10, cross: 8, minCount: 2, maxCount: 20 }).parts, 12);
   assert.equal(Slice.chooseDividingCount(72, 10, 11).count, null);
 
   const even = Slice.planEvenGrid({
