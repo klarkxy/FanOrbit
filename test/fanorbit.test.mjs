@@ -52,6 +52,8 @@ test('avatar host is exact and HD falls back to the original URL', () => {
   const sameAverage = new Uint8Array([0, 0, 0, 255, 10, 20, 30, 255]);
   assert.equal(Url.contentKey(samePixels), Url.contentKey(sameAgain));
   assert.notEqual(Url.contentKey(samePixels), Url.contentKey(sameAverage));
+  assert.equal(Url.contentKey(samePixels).length, 19);
+  assert.notEqual(Url.contentKey(samePixels, 2, 2), Url.contentKey(samePixels, 4, 1));
   assert.equal(Url.contentKey(new Uint8Array()), '');
   assert.deepEqual(Url.contentSampleSize(400, 400), { width: 400, height: 400 });
   assert.deepEqual(Url.contentSampleSize(48, 48), { width: 48, height: 48 });
@@ -280,6 +282,13 @@ test('mosaic keeps every account once or twice and refuses an impossible grid', 
   assert.equal(spaced.ok, true);
   assert.equal(spaced.stats.duplicateAdjacency, 0);
   assert.equal(spaced.stats.maxPerAccount, 2);
+
+  const shared = [{ id: 'X', imageKey: 'face', color: [255, 0, 0], score: 5 }];
+  for (let i = 0; i < 10; i++) shared.push({ id: 'd' + i, imageKey: 'default', color: [128, 128, 128] });
+  const joined = Mosaic.plan({ accounts: shared, cap: 2, cols: 5, rows: 5, colorAt: () => [128, 128, 128] });
+  assert.equal(joined.ok, true);
+  assert.equal(joined.stats.duplicateAdjacency, 0);
+  assert.equal(Mosaic.plan({ accounts: [{ id: 'a' }], cap: 2.5 }).ok, false);
 
   const tight = Mosaic.plan({ accounts: [1, 2, 3, 4, 5, 6].map((id) => ({ id: String(id) })), maxCells: 5 });
   assert.equal(tight.ok, false);
@@ -537,6 +546,23 @@ test('slices follow the picture instead of the old odd 19-strip cap', () => {
   assert.equal(horizontal.strips[0].h, 60);
   assert.equal(horizontal.strips[1].y, 60);
   assert.equal(horizontal.strips.reduce((sum, strip) => sum + strip.h, 0), 720);
+  const bands = Array.from({ length: 72 }, (_, i) => ({ y: i * 10, h: 10 }));
+  assert.equal(Slice.audit(40, horizontal.strips, bands, null, 720).ok, true);
+  assert.equal(Slice.chooseDividingCount(72, -4, 0).count, null);
+
+  const lines = Slice.deliveryLines({
+    output: 'mosaic',
+    ordered: Array.from({ length: 99 }),
+    selfScale: 1,
+    note: '角色马赛克，总格 100，唯一账号 99'
+  }, { parts: 12, axis: 'x', note: '网格后切，不是 planCuts' }, { ok: true, problems: [] });
+  const report = lines.join('\n');
+  assert.match(report, /角色马赛克/);
+  assert.match(report, /竖裁 12 条/);
+  assert.match(report, /总格 100/);
+  assert.match(report, /不是 planCuts/);
+  assert.doesNotMatch(report, /圆形同心环/);
+  assert.doesNotMatch(report, /中心 1 倍/);
 });
 
 test('zip round trip and mosaic planning stays responsive', () => {

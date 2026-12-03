@@ -629,14 +629,7 @@
     $('preview').src = URL.createObjectURL(previewBlob || blob);
     $('preview').style.display = 'block';
     setControlsEnabled(true);
-    const lines = [
-      `${info.ordered.length} 位已绘制`,
-      info.output === 'square' ? '方形环' : '圆形同心环',
-      info.colorSort ? '颜色排序（彩虹环）' : `互动排序 ${info.scored} 位`,
-      `中心 ${info.selfScale} 倍`,
-      plan.note || (plan.parts > 1 ? `竖裁 ${plan.parts} 条` : '不分图'),
-      audit.ok ? '切线没有穿过头像或中心' : ('切图校验失败：' + audit.problems.join('；'))
-    ];
+    const lines = FanOrbitSlice.deliveryLines(info, plan, audit);
     if (info.coverage && info.coverage.note) lines.push(info.coverage.note);
     if (info.scan && info.scan.note) lines.push(info.scan.note);
     if (info.failed) lines.push(`头像下载失败 ${info.failed} 个`);
@@ -867,7 +860,7 @@
     }
     FanOrbitAvatarUrl.paintContentSample(contentCtx, bitmap, size.width, size.height);
     const pixels = contentCtx.getImageData(0, 0, size.width, size.height).data;
-    return FanOrbitAvatarUrl.contentKey(pixels);
+    return FanOrbitAvatarUrl.contentKey(pixels, size.width, size.height);
   }
 
   function averageColor(bitmap) {
