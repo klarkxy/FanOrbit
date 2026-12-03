@@ -88,6 +88,45 @@ test('avatar host is exact and HD falls back to the original URL', () => {
   assert.notEqual(Url.contentKey(wide), Url.contentKey(otherWide));
 });
 
+test('reused content canvas does not stain the next translucent avatar', () => {
+  const source = new Uint8Array([
+    10, 20, 30, 128,
+    40, 50, 60, 128,
+    70, 80, 90, 128,
+    100, 110, 120, 128
+  ]);
+  function canvas() {
+    const pixels = new Uint8Array(source.length);
+    return {
+      pixels,
+      clearRect() { pixels.fill(0); },
+      drawImage(bitmap) {
+        for (let i = 0; i < pixels.length; i += 4) {
+          const srcA = bitmap[i + 3] / 255;
+          const dstA = pixels[i + 3] / 255;
+          const outA = srcA + dstA * (1 - srcA);
+          const mix = (channel) => outA ? Math.round((bitmap[channel] * srcA + pixels[channel] * dstA * (1 - srcA)) / outA) : 0;
+          pixels[i] = mix(i);
+          pixels[i + 1] = mix(i + 1);
+          pixels[i + 2] = mix(i + 2);
+          pixels[i + 3] = Math.round(outA * 255);
+        }
+      }
+    };
+  }
+  const stained = canvas();
+  stained.drawImage(source);
+  const firstBare = Url.contentKey(stained.pixels.slice());
+  stained.drawImage(source);
+  assert.notEqual(Url.contentKey(stained.pixels), firstBare);
+
+  const fresh = canvas();
+  Url.paintContentSample(fresh, source, 2, 2);
+  const first = Url.contentKey(fresh.pixels.slice());
+  Url.paintContentSample(fresh, source, 2, 2);
+  assert.equal(Url.contentKey(fresh.pixels), first);
+});
+
 test('full-pixel fingerprints yield between time slices', async () => {
   const pauses = [];
   const slices = [];

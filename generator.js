@@ -865,7 +865,7 @@
       contentCanvas.width = size.width;
       contentCanvas.height = size.height;
     }
-    contentCtx.drawImage(bitmap, 0, 0, size.width, size.height);
+    FanOrbitAvatarUrl.paintContentSample(contentCtx, bitmap, size.width, size.height);
     const pixels = contentCtx.getImageData(0, 0, size.width, size.height).data;
     return FanOrbitAvatarUrl.contentKey(pixels);
   }
