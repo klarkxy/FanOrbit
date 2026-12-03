@@ -47,6 +47,12 @@ test('avatar host is exact and HD falls back to the original URL', () => {
     Url.imageKey(ok),
     Url.imageKey('https://pbs.twimg.com/profile_images/1/face_400x400.jpg')
   );
+  const samePixels = new Uint8Array([10, 20, 30, 255, 0, 0, 0, 255]);
+  const sameAgain = new Uint8Array([10, 20, 30, 255, 0, 0, 0, 255]);
+  const sameAverage = new Uint8Array([0, 0, 0, 255, 10, 20, 30, 255]);
+  assert.equal(Url.contentKey(samePixels), Url.contentKey(sameAgain));
+  assert.notEqual(Url.contentKey(samePixels), Url.contentKey(sameAverage));
+  assert.equal(Url.contentKey(new Uint8Array()), '');
 });
 
 test('import rejects credentials, dedupes ids, and keeps failed rows visible', () => {
@@ -201,6 +207,97 @@ test('mosaic scatters identical images instead of clustering them on color', () 
     if (cell.id) counts.set(cell.id, (counts.get(cell.id) || 0) + 1);
   });
   accounts.forEach((row) => assert.equal(counts.get(row.id), 1));
+});
+
+test('protected seats keep score order unless that clumps the same image', () => {
+  const named = [
+    { id: 'A', score: 4, named: true, imageKey: 'a' },
+    { id: 'B', score: 3, named: true, imageKey: 'shared' },
+    { id: 'C', score: 2, named: true, imageKey: 'shared' },
+    { id: 'D', score: 1, named: true, imageKey: 'd' }
+  ];
+  const plan = Mosaic.plan({ accounts: named, cap: 1, cols: 2, rows: 2 });
+  assert.equal(plan.ok, true);
+  const pos = {};
+  plan.cells.forEach((cell) => { if (cell.id) pos[cell.id] = cell; });
+  const apart = Math.abs(pos.B.c - pos.C.c) + Math.abs(pos.B.r - pos.C.r);
+  assert.notEqual(apart, 1);
+  assert.equal(plan.stats.sameImageAdjacency, 0);
+  assert.equal(plan.cells.filter((cell) => cell.locked).length, 4);
+
+  const clumped = Mosaic.plan({
+    accounts: [
+      { id: 'A', score: 4, named: true, imageKey: 'shared' },
+      { id: 'B', score: 3, named: true, imageKey: 'shared' },
+      { id: 'C', score: 2, named: true, imageKey: 'c' },
+      { id: 'D', score: 1, named: true, imageKey: 'd' }
+    ],
+    cap: 1,
+    cols: 2,
+    rows: 2
+  });
+  const clumpPos = {};
+  clumped.cells.forEach((cell) => { if (cell.id) clumpPos[cell.id] = cell; });
+  const stillTouching = Math.abs(clumpPos.A.c - clumpPos.B.c) + Math.abs(clumpPos.A.r - clumpPos.B.r);
+  assert.notEqual(stillTouching, 1);
+  assert.equal(clumped.cells.filter((cell) => cell.locked && (cell.id === 'A' || cell.id === 'B' || cell.id === 'C' || cell.id === 'D')).length, 4);
+});
+
+test('identical pixels at different paths scatter together', () => {
+  const blue = new Uint8Array(16);
+  blue.fill(30);
+  const redA = new Uint8Array(16);
+  const redB = new Uint8Array(16);
+  redA.fill(200);
+  redB.set([200, 0, 0, 255, 180, 20, 20, 255]);
+  const blueKey = Url.contentKey(blue);
+  const accounts = [
+    { id: 'A', imageKey: blueKey, color: [30, 30, 180] },
+    { id: 'B', imageKey: blueKey, color: [30, 30, 180] },
+    { id: 'C', imageKey: Url.contentKey(redA), color: [200, 30, 30] },
+    { id: 'D', imageKey: Url.contentKey(redB), color: [180, 20, 20] }
+  ];
+  assert.notEqual(Url.imageKey('https://pbs.twimg.com/profile_images/a/blue.jpg'), Url.imageKey('https://pbs.twimg.com/profile_images/b/blue.jpg'));
+  const plan = Mosaic.plan({
+    accounts,
+    cap: 1,
+    cols: 2,
+    rows: 2,
+    colorAt: (c, r) => (r === 0 ? [30, 30, 180] : [200, 30, 30])
+  });
+  assert.equal(plan.ok, true);
+  const pos = {};
+  plan.cells.forEach((cell) => { if (cell.id) pos[cell.id] = cell; });
+  const apart = Math.abs(pos.A.c - pos.B.c) + Math.abs(pos.A.r - pos.B.r);
+  assert.notEqual(apart, 1);
+  assert.equal(plan.stats.sameImageAdjacency, 0);
+});
+
+test('generator sizing path stays responsive with shared default avatars', () => {
+  const many = Array.from({ length: 5000 }, (_, i) => ({
+    id: String(i + 1),
+    imageKey: i < 1000 ? 'default' : ('img-' + i),
+    score: i % 17,
+    color: i < 1000 ? [128, 128, 128] : [i % 50, (i * 3) % 50, (i * 7) % 50]
+  }));
+  const started = Date.now();
+  const size = Mosaic.gridFor({ accounts: many, cap: 2 });
+  assert.equal(size.ok, true);
+  const plan = Mosaic.plan({
+    accounts: many,
+    cap: 2,
+    cols: size.cols,
+    rows: size.rows,
+    colorAt: (c, r) => [(c * 3) % 255, (r * 5) % 255, 80]
+  });
+  const elapsed = Date.now() - started;
+  assert.equal(plan.ok, true);
+  assert.equal(plan.cols, size.cols);
+  assert.equal(plan.rows, size.rows);
+  assert.equal(plan.stats.unusedAccounts, 0);
+  assert.ok(plan.stats.maxPerAccount <= 2);
+  assert.ok(plan.stats.avatarCells >= 5000 && plan.stats.avatarCells <= 10000);
+  assert.ok(elapsed < 2000, 'elapsed ' + elapsed);
 });
 
 test('slices follow the picture instead of the old odd 19-strip cap', () => {

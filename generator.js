@@ -690,9 +690,15 @@
     if (targetBlob) {
       try { targetBitmap = await createImageBitmap(targetBlob); } catch (e) { targetBitmap = null; }
     }
-    const probe = FanOrbitMosaic.plan({ accounts, cap: 2 });
-    if (targetBitmap && probe.ok) colorAt = sampleColors(targetBitmap, probe.cols, probe.rows);
-    const plan = FanOrbitMosaic.plan({ accounts, cap: 2, cols: probe.cols, rows: probe.rows, colorAt });
+    const sizePlan = FanOrbitMosaic.gridFor({ accounts, cap: 2 });
+    if (!sizePlan.ok) {
+      setStatus((sizePlan.problems || []).join('；') || '马赛克排不开');
+      $('report').textContent = (sizePlan.problems || []).join('\n');
+      setControlsEnabled(true);
+      return;
+    }
+    if (targetBitmap) colorAt = sampleColors(targetBitmap, sizePlan.cols, sizePlan.rows);
+    const plan = FanOrbitMosaic.plan({ accounts, cap: 2, cols: sizePlan.cols, rows: sizePlan.rows, colorAt });
     if (!plan.ok) {
       setStatus(plan.problems.join('；') || '马赛克排不开');
       $('report').textContent = plan.problems.join('\n');
@@ -704,6 +710,15 @@
       x: cell.c * size, y: cell.r * size, w: size, h: size
     }));
     const stats = plan.stats;
+    const imageCounts = new Map();
+    accounts.forEach((row) => {
+      const key = row.imageKey || String(row.id);
+      imageCounts.set(key, (imageCounts.get(key) || 0) + 1);
+    });
+    let sharedAccounts = 0;
+    imageCounts.forEach((n) => { if (n > 1) sharedAccounts += n; });
+    const uniqueImages = imageCounts.size;
+    const sameImageAccountRatio = accounts.length ? sharedAccounts / accounts.length : 0;
     await presentCanvas(canvas, [], placed, null, {
       output,
       ordered: accounts,
@@ -716,8 +731,8 @@
         `总格 ${stats.gridCells}`,
         `有效头像格 ${stats.avatarCells}`,
         `唯一账号 ${stats.uniqueAccounts}`,
-        `唯一图像 ${built.uniqueImages}`,
-        `同图账号比例 ${(built.sameImageAccountRatio * 100).toFixed(1)}%`,
+        `唯一图像 ${uniqueImages}`,
+        `同图账号比例 ${(sameImageAccountRatio * 100).toFixed(1)}%`,
         `重复格 ${stats.repeatCells}（${(stats.repeatRatio * 100).toFixed(1)}%）`,
         `每人最多 ${stats.maxPerAccount} 次`,
         `未使用 ${stats.unusedAccounts}`,
@@ -813,12 +828,28 @@
     for (const account of accounts) {
       const got = results.find((row) => row && row.username === account.username && row.blob);
       let color = null;
+      let imageKey = account.imageKey;
       if (got && got.image) {
         try { color = averageColor(got.image); } catch (e) { color = null; }
+        try {
+          if (!got.contentKey) got.contentKey = bitmapContentKey(got.image);
+          if (got.contentKey) imageKey = got.contentKey;
+        } catch (e) {
+          imageKey = account.imageKey;
+        }
       }
-      out.push({ ...account, color });
+      out.push({ ...account, color, imageKey });
     }
     return out;
+  }
+
+  function bitmapContentKey(bitmap) {
+    const box = document.createElement('canvas');
+    box.width = 16;
+    box.height = 16;
+    const g = box.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bitmap, 0, 0, 16, 16);
+    return FanOrbitAvatarUrl.contentKey(g.getImageData(0, 0, 16, 16).data);
   }
 
   function averageColor(bitmap) {
