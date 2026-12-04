@@ -606,6 +606,10 @@
       });
       const adaptiveAudit = FanOrbitSlice.audit(canvas.width, adaptive.strips, placed || [], centerRect);
       if (adaptiveAudit.ok && adaptive.parts > 1) {
+        if (info.output === 'mosaic' || info.output === 'grid') {
+          adaptive.kind = 'bot-postprocess';
+          adaptive.note = (adaptive.note ? adaptive.note + '。' : '') + '网格后切，不是 planCuts';
+        }
         plan = adaptive;
         audit = adaptiveAudit;
       }
@@ -625,14 +629,7 @@
     $('preview').src = URL.createObjectURL(previewBlob || blob);
     $('preview').style.display = 'block';
     setControlsEnabled(true);
-    const lines = [
-      `${info.ordered.length} 位已绘制`,
-      info.output === 'square' ? '方形环' : '圆形同心环',
-      info.colorSort ? '颜色排序（彩虹环）' : `互动排序 ${info.scored} 位`,
-      `中心 ${info.selfScale} 倍`,
-      plan.note || (plan.parts > 1 ? `竖裁 ${plan.parts} 条` : '不分图'),
-      audit.ok ? '切线没有穿过头像或中心' : ('切图校验失败：' + audit.problems.join('；'))
-    ];
+    const lines = FanOrbitSlice.deliveryLines(info, plan, audit);
     if (info.coverage && info.coverage.note) lines.push(info.coverage.note);
     if (info.scan && info.scan.note) lines.push(info.scan.note);
     if (info.failed) lines.push(`头像下载失败 ${info.failed} 个`);
@@ -686,9 +683,15 @@
     if (targetBlob) {
       try { targetBitmap = await createImageBitmap(targetBlob); } catch (e) { targetBitmap = null; }
     }
-    const probe = FanOrbitMosaic.plan({ accounts, cap: 2 });
-    if (targetBitmap && probe.ok) colorAt = sampleColors(targetBitmap, probe.cols, probe.rows);
-    const plan = FanOrbitMosaic.plan({ accounts, cap: 2, cols: probe.cols, rows: probe.rows, colorAt });
+    const sizePlan = FanOrbitMosaic.gridFor({ accounts, cap: 2 });
+    if (!sizePlan.ok) {
+      setStatus((sizePlan.problems || []).join('；') || '马赛克排不开');
+      $('report').textContent = (sizePlan.problems || []).join('\n');
+      setControlsEnabled(true);
+      return;
+    }
+    if (targetBitmap) colorAt = sampleColors(targetBitmap, sizePlan.cols, sizePlan.rows);
+    const plan = FanOrbitMosaic.plan({ accounts, cap: 2, cols: sizePlan.cols, rows: sizePlan.rows, colorAt });
     if (!plan.ok) {
       setStatus(plan.problems.join('；') || '马赛克排不开');
       $('report').textContent = plan.problems.join('\n');
@@ -700,6 +703,15 @@
       x: cell.c * size, y: cell.r * size, w: size, h: size
     }));
     const stats = plan.stats;
+    const imageCounts = new Map();
+    accounts.forEach((row) => {
+      const key = row.imageKey || String(row.id);
+      imageCounts.set(key, (imageCounts.get(key) || 0) + 1);
+    });
+    let sharedAccounts = 0;
+    imageCounts.forEach((n) => { if (n > 1) sharedAccounts += n; });
+    const uniqueImages = imageCounts.size;
+    const sameImageAccountRatio = accounts.length ? sharedAccounts / accounts.length : 0;
     await presentCanvas(canvas, [], placed, null, {
       output,
       ordered: accounts,
@@ -712,12 +724,13 @@
         `总格 ${stats.gridCells}`,
         `有效头像格 ${stats.avatarCells}`,
         `唯一账号 ${stats.uniqueAccounts}`,
-        `唯一图像 ${built.uniqueImages}`,
-        `同图账号比例 ${(built.sameImageAccountRatio * 100).toFixed(1)}%`,
+        `唯一图像 ${uniqueImages}`,
+        `同图账号比例 ${(sameImageAccountRatio * 100).toFixed(1)}%`,
         `重复格 ${stats.repeatCells}（${(stats.repeatRatio * 100).toFixed(1)}%）`,
         `每人最多 ${stats.maxPerAccount} 次`,
         `未使用 ${stats.unusedAccounts}`,
-        `相邻重复 ${stats.duplicateAdjacency}`,
+        `同账号相邻 ${stats.duplicateAdjacency}`,
+        `同图相邻 ${stats.sameImageAdjacency}`,
         targetBitmap ? '使用了轻度调色，头像仍可辨认' : '没有目标图，未做颜色优化',
         `缺失 ${built.missing.length}`,
         fansData.coverage && fansData.coverage.note,
@@ -782,6 +795,8 @@
       if (colorAt) {
         const tint = colorAt(cell.c, cell.r);
         if (tint) {
+          // Light contour only. A heavier blend would hide the avatar to
+          // fake a cleaner distant match, which the mosaic rules forbid.
           ctx.fillStyle = `rgba(${tint[0]},${tint[1]},${tint[2]},0.12)`;
           ctx.fillRect(x, y, size, size);
         }
@@ -802,16 +817,50 @@
   }
 
   async function accountColors(accounts, results) {
-    const out = [];
-    for (const account of accounts) {
-      const got = results.find((row) => row && row.username === account.username && row.blob);
+    const byName = new Map();
+    (results || []).forEach((row) => {
+      if (row && row.username && row.blob && !byName.has(row.username)) byName.set(row.username, row);
+    });
+    return FanOrbitAvatarUrl.mapInTimeSlices(accounts, (account) => {
+      const got = byName.get(account.username);
       let color = null;
+      let imageKey = account.imageKey;
       if (got && got.image) {
         try { color = averageColor(got.image); } catch (e) { color = null; }
+        try {
+          if (!got.contentKey) got.contentKey = bitmapContentKey(got.image);
+          if (got.contentKey) imageKey = got.contentKey;
+        } catch (e) {
+          imageKey = account.imageKey;
+        }
       }
-      out.push({ ...account, color });
+      return { ...account, color, imageKey };
+    }, {
+      budgetMs: 16,
+      onSlice: (done, total) => {
+        setStatus(`正在识别头像 ${done} / ${total}`);
+        setProgress(done / total);
+      }
+    });
+  }
+
+  let contentCanvas = null;
+  let contentCtx = null;
+
+  function bitmapContentKey(bitmap) {
+    const size = FanOrbitAvatarUrl.contentSampleSize(bitmap.width, bitmap.height);
+    if (!size) return '';
+    if (!contentCanvas) {
+      contentCanvas = document.createElement('canvas');
+      contentCtx = contentCanvas.getContext('2d', { willReadFrequently: true });
     }
-    return out;
+    if (contentCanvas.width !== size.width || contentCanvas.height !== size.height) {
+      contentCanvas.width = size.width;
+      contentCanvas.height = size.height;
+    }
+    FanOrbitAvatarUrl.paintContentSample(contentCtx, bitmap, size.width, size.height);
+    const pixels = contentCtx.getImageData(0, 0, size.width, size.height).data;
+    return FanOrbitAvatarUrl.contentKey(pixels, size.width, size.height);
   }
 
   function averageColor(bitmap) {
